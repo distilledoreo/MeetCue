@@ -1,7 +1,7 @@
 // Browser-local library. Only static assets are requested from GitHub.
 const audioURLs=new Map(), artURLs=new Map(),dbName='MeetCue-v1'
 let db,model,base,personal,XY,libraryKey,originalFiles=[]
-const dclipURLs=new Map()
+const dclipURLs=new Map(),suggestionIDs=new Set()
 function runDB(mode,fn){
  return new Promise((resolve,reject)=>{
  const tx=db.transaction('library',mode),req=fn(tx.objectStore('library'))
@@ -22,7 +22,10 @@ async function unpack(file){
  const n=new DataView(await file.slice(-4).arrayBuffer()).getUint32(0,true)
  if(n>20000000||n>file.size-8)throw Error('Incomplete library file.')
  const x=JSON.parse(await file.slice(-4-n,-4).text())
- if(!Array.isArray(x.tracks)||!x.tracks.length||!x.tracks.every(t=>typeof t.id==='string'&&/^[0-9a-z]+$/.test(t.id)&&t.traits.length===8&&t.traits.every(Number.isFinite)&&typeof t.title==='string'&&typeof t.artist==='string'&&typeof t.album==='string'&&t.offset.length===3&&t.offset.every(Number.isSafeInteger)&&t.wave.length===120&&t.wave.every(Number.isFinite)&&Number.isFinite(t.seconds)&&atob(t.features).length===2560))throw Error('Invalid MeetCue file.')
+ const validTrack=t=>{try{return typeof t.id==='string'&&/^[0-9a-z]+$/.test(t.id)&&t.traits.length===8&&t.traits.every(Number.isFinite)&&typeof t.title==='string'&&typeof t.artist==='string'&&typeof t.album==='string'&&t.offset.length===3&&t.offset.every(Number.isSafeInteger)&&t.wave.length===120&&t.wave.every(Number.isFinite)&&Number.isFinite(t.seconds)&&atob(t.features).length===2560}catch{return false}}
+ if(!Array.isArray(x.tracks)||!x.tracks.length||!x.tracks.every(validTrack))throw Error('Invalid MeetCue file.')
+ const own=new Set(x.tracks.map(t=>t.id))
+ x.suggestions=Array.isArray(x.suggestions)?x.suggestions.filter(t=>validTrack(t)&&/^dz[0-9]+$/.test(t.id)&&!own.has(t.id)):[]
  const ids=new Set(x.tracks.map(t=>t.id))
  const valid=e=>ids.has(e.a)&&(!e.b||ids.has(e.b))&&['a','b','tie','skip','like','pass','neither'].includes(e.out)
  if(!x.priorVotes.every(valid)||!x.events.every(valid))throw Error('Invalid vote data.')
@@ -142,7 +145,7 @@ function mixRanked(rows){
  return rows.slice().sort((x,y)=>y.p-x.p).map((r,i)=>{const a=(r.artist||'').toLowerCase(),j=seen.get(a)||0;seen.set(a,j+1);return [-r.p*.6**j,i,r]}).sort((x,y)=>x[0]-y[0]||x[1]-y[1]).map(x=>x[2])
 }
 function localRankings(a){
- const F=personal&&base.forecast,view=a.get('view'),q=(a.get('q')||'').trim().toLowerCase(),show=a.get('show')||'all',source=a.get('source')||'',sort=a.get('sort')||'mixed',page=Math.max(0,+a.get('page')||0),per=50,job={running:false}
+ const F=personal&&base.forecast,view=a.get('view'),q=(a.get('q')||'').trim().toLowerCase(),show=a.get('show')||'all',source=a.get('source')||'',sort=a.get('sort')||'mixed',page=Math.max(0,+a.get('page')||0),per=Math.min(1000,Math.max(1,+a.get('per')||50)),job={running:false}
  if(!F)return {view,total:0,page,per,rows:[],stats:null,job}
  const match=r=>!q||((r.title||'')+' '+(r.artist||'')+' '+(r.album||'')).toLowerCase().includes(q)
  let rows,stats=null
@@ -158,12 +161,20 @@ function localRankings(a){
  else{const key={best:r=>-r.p,worst:r=>r.p,popular:r=>-(r.rank||0)}[sort]||(r=>-r.p);rows=rows.slice().sort((x,y)=>key(x)-key(y))}
  const out=rows.slice(page*per,(page+1)*per).map((r,k)=>{
   const x={...r,n:page*per+k+1};delete x.offset;delete x.runs
-  if(view==='discover'){x.mcid='dz'+r.dz;x.in_library=!!T[x.mcid];x.play=dclipURLs.get(r.dz)||null;x.link='https://www.deezer.com/track/'+r.dz}
+  if(view==='discover'){x.mcid='dz'+r.dz;x.in_library=!!T[x.mcid];x.importable=suggestionIDs.has(x.mcid);x.play=dclipURLs.get(r.dz)||null;x.link='https://www.deezer.com/track/'+r.dz}
   else if(view==='history'){x.in_library=!!T[r.id];x.play=T[r.id]?audioURLs.get(r.id):null}
   else{x.in_library=true;x.play=audioURLs.get(r.id)}
   return x
  })
  return {view,total:rows.length,page,per,rows:out,stats,job}
+}
+async function addSuggestion(id){
+ // remembered per browser; the votes you give it are stored with the rest of this library's votes
+ const s=new Set((await readDB('suggestions-v1'))||[]);s.add(id)
+ await runDB('readwrite',st=>st.put([...s],'suggestions-v1'))
+ for(const m of [audioURLs,artURLs,dclipURLs]){m.forEach(u=>URL.revokeObjectURL(u));m.clear()}
+ await openLocal()
+ return model
 }
 async function browserRequest(path,d){
  if(path==='state')return model
@@ -232,6 +243,19 @@ async function openLocal(){
   for(const t of base.tracks)if(t.forecast&&!(Number.isFinite(t.forecast.p)&&Number.isFinite(t.forecast.pct)&&['first','outcome'].every(k=>t.forecast[k]==null||typeof t.forecast[k]==='string')))t.forecast=null
   base.forecast=validForecast(base.forecast)
   if(base.forecast)for(const r of base.forecast.discover)if(r.offset){const [pos,n]=r.offset;if(pos>=0&&n>0&&pos+n<=file.size)dclipURLs.set(r.dz,URL.createObjectURL(file.slice(pos,pos+n,'audio/mpeg')))}
+  // discovery suggestions you added to this library: same audio, cover and features as library tracks
+  suggestionIDs.clear()
+  const added=new Set((await readDB('suggestions-v1'))||[])
+  for(const t of base.suggestions){
+   suggestionIDs.add(t.id)
+   if(t.forecast&&!(Number.isFinite(t.forecast.p)&&Number.isFinite(t.forecast.pct)))t.forecast=null
+   if(!added.has(t.id))continue
+   const [pos,n,m]=t.offset
+   audioURLs.set(t.id,URL.createObjectURL(file.slice(pos,pos+n,'audio/mpeg')))
+   t.art=m>0
+   if(m)artURLs.set(t.id,URL.createObjectURL(file.slice(pos+n,pos+n+m,'image/jpeg')))
+   base.tracks.push(t)
+  }
  }else{
   originalFiles=await readDB('songs')
   base={tracks:originalFiles,events:[],priorVotes:[],names:['Zero crossings','Brightness','Bass energy','Dynamic range','Late lift','Volume changes','Average level','Peak level']}

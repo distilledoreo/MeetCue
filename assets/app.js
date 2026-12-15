@@ -75,8 +75,8 @@ let combRun=null,R=null,dview='discover',dq='',dshow='all',dsrc='',dsort='mixed'
 const SRC={neighbourhood:['Artists related to your favourites',''],artist:['An artist’s full discography','Artist name'],search:['Deezer search','Song, artist or genre words'],playlist:['A Deezer playlist','Playlist link or id'],album:['A Deezer album','Album link or id'],chart:['Deezer chart','']}
 const pctf=x=>Math.round(x*100)+'%'
 function comb(){
- const F=base.forecast,n=F.discover.filter(r=>r.offset).length;combRun=false
- return '<div class="card pad" style="margin-bottom:18px"><p><strong>From MeetCue on your PC, exported '+esc(F.made)+'.</strong> '+(F.runs.map(r=>esc(r.label)+' ('+r.candidates.toLocaleString()+' songs)').join(' · ')||'No catalog scans yet')+'. Previews are included for the best '+n+'. To comb more catalogs, run a scan in the desktop app, then export a new .meetcue library and open it here.</p></div>'
+ const F=base.forecast;combRun=false
+ return '<div class="card pad" style="margin-bottom:18px"><p><strong>From MeetCue on your PC, exported '+esc(F.made)+'.</strong> '+(F.runs.map(r=>esc(r.label)+' ('+r.candidates.toLocaleString()+' songs)').join(' · ')||'No catalog scans yet')+'. The best '+base.suggestions.length+', spread across artists, have previews and can be added to your library with the plus button. To comb more catalogs, run a scan in the desktop app, then export a new .meetcue library and open it here.</p></div>'
 }
 function jobLine(){
  const j=R&&R.job;if(!j||!j.phase)return ''
@@ -93,7 +93,7 @@ function discover(){
  main.innerHTML=heading('Discover',dview==='discover'?'Songs you haven’t played from catalogs combed on your PC, ranked by your taste model.':dview==='history'?'What the model would have predicted the day before you first played each song, next to what happened.':'Your MeetCue library ranked by the taste model.','<div class="views">'+[['discover','New music'],['history','Your history'],['library','Library']].map(([k,v])=>btn('dview:'+k,v,dview===k?'on':'')).join('')+'</div>')+
  (dview==='discover'?'<div id="dcomb">'+comb()+'</div>':'')+'<div id="dstats"></div>'+
  '<div class="tools"><input class="search" id="dsearch" placeholder="Search songs, artists or albums" aria-label="Search rankings" value="'+esc(dq)+'"><select id="dshow" aria-label="Show">'+Object.entries(dview==='history'?{all:'All songs',keeper:'Kept (4+ days in year one)',oneoff:'One-offs',mid:'2–3 days',recent:'Too recent to judge',early:'First played before Sept 2018',library:'In your library'}:dview==='discover'?{all:'All songs',new_artists:'New artists',known_artists:'Artists you play',analyzed:'Sound analysed',hidden:'Hidden artists'}:{all:'All tracks'}).map(([k,v])=>'<option value="'+k+'" '+(dshow===k?'selected':'')+'>'+v+'</option>').join('')+'</select>'+
- (dview==='discover'?'<select id="dsrc" aria-label="Catalog scan"><option value="">All scans</option></select>':'')+'<select id="dsort" aria-label="Sort">'+Object.entries({mixed:'Best, spread across artists',best:'Best forecast',worst:'Lowest forecast',newest:dview==='history'?'Most recent':'Newest found',popular:'Most popular on Deezer'}).map(([k,v])=>'<option value="'+k+'" '+(dsort===k?'selected':'')+'>'+v+'</option>').join('')+'</select></div><div id="drows"><p class="sub">Loading…</p></div>'
+ (dview==='discover'?'<select id="dsrc" aria-label="Catalog scan"><option value="">All scans</option></select>':'')+'<select id="dsort" aria-label="Sort">'+Object.entries({mixed:'Best, spread across artists',best:'Best forecast',worst:'Lowest forecast',newest:dview==='history'?'Most recent':'Newest found',popular:'Most popular on Deezer'}).map(([k,v])=>'<option value="'+k+'" '+(dsort===k?'selected':'')+'>'+v+'</option>').join('')+'</select>'+btn('dexp',ic('list-music')+'Export playlist','plain')+'</div><div id="drows"><p class="sub">Loading…</p></div>'
  loadRankings()
 }
 async function loadRankings(){
@@ -127,7 +127,7 @@ function renderD(){
  $('drows').innerHTML='<div class="between" style="margin:0 10px 10px"><small>'+R.total.toLocaleString()+' songs</small><small>Chance you’d keep it</small></div><div class="card list">'+(rows.map((r,k)=>{
   const key=dview==='discover'?r.dz:r.id
   return '<div class="drow"><span class="num">'+r.n+'</span>'+btn('dplay:'+k,ic('play'),'playsm','aria-label="Play preview" data-play="d:'+esc(key)+'" '+(r.play?'':'disabled'))+btn('dinfo:'+k,'<strong>'+esc(r.title)+'</strong><small>'+esc(r.artist)+(r.album?' · '+esc(r.album):'')+'</small><span class="chips">'+chipsFor(r)+'</span>','dtxt')+
-  '<span class="keep"><b>'+pctf(r.p)+'</b><small>'+Math.round(r.pct)+'th pctl</small></span><span class="dact">'+(dview==='discover'?(r.in_library?btn('open:'+r.mcid,ic('headphones'),'plain','aria-label="Rate in MeetCue"'):'')+btn('dhide:'+k,ic(dshow==='hidden'?'eye':'eye-off'),'plain','aria-label="'+(dshow==='hidden'?'Show this artist again':'Hide this artist')+'"')+'<a class="plain" href="'+esc(r.link)+'" target="_blank" rel="noopener noreferrer" aria-label="Open on Deezer">'+ic('external-link')+'</a>':dview==='library'?btn('open:'+r.id,ic('headphones'),'plain','aria-label="Listen and rate"'):'')+'</span></div>'}).join('')||'<p class="empty">'+(dview==='discover'?'No songs yet. Run a catalog scan in MeetCue on your PC, then export a new library.':'No matching songs')+'</p>')+'</div><div class="between">'+btn('dprev','Previous','plain',!dpage?'disabled':'')+'<small>Page '+(dpage+1)+' of '+Math.max(1,Math.ceil(R.total/R.per))+'</small>'+btn('dnext','Next','plain',(dpage+1)*R.per>=R.total?'disabled':'')+'</div>'
+  '<span class="keep"><b>'+pctf(r.p)+'</b><small>'+Math.round(r.pct)+'th pctl</small></span><span class="dact">'+(dview==='discover'?(r.in_library?btn('open:'+r.mcid,ic('headphones'),'plain','aria-label="Rate in MeetCue"'):r.importable?btn('dimport:'+r.dz,ic('plus'),'plain','aria-label="Add to your library and rate"'):'')+btn('dhide:'+k,ic(dshow==='hidden'?'eye':'eye-off'),'plain','aria-label="'+(dshow==='hidden'?'Show this artist again':'Hide this artist')+'"')+'<a class="plain" href="'+esc(r.link)+'" target="_blank" rel="noopener noreferrer" aria-label="Open on Deezer">'+ic('external-link')+'</a>':dview==='library'?btn('open:'+r.id,ic('headphones'),'plain','aria-label="Listen and rate"'):'')+'</span></div>'}).join('')||'<p class="empty">'+(dview==='discover'?'No songs yet. Run a catalog scan in MeetCue on your PC, then export a new library.':'No matching songs')+'</p>')+'</div><div class="between">'+btn('dprev','Previous','plain',!dpage?'disabled':'')+'<small>Page '+(dpage+1)+' of '+Math.max(1,Math.ceil(R.total/R.per))+'</small>'+btn('dnext','Next','plain',(dpage+1)*R.per>=R.total?'disabled':'')+'</div>'
  icons();sync()
 }
 function pollJob(){
@@ -155,13 +155,23 @@ function reasons(r){
 function dinfo(r){
  const outcome=dview==='history'?'<p class="sub">First played '+esc(r.first)+' · '+r.days+' listening days in total · '+r.plays+' plays. Forecast from what was known the day before.</p>':''
  popup('Forecast','<div class="txt" style="margin-top:14px"><h3>'+esc(r.title)+'</h3><small>'+esc(r.artist)+(r.album?' · '+esc(r.album):'')+'</small></div><h1 style="margin-top:14px">'+pctf(r.p)+'</h1><p class="sub">Chance you’d play it on 4 or more days in its first year. '+Math.round(r.pct)+'th percentile against songs you discovered in 2023–25.</p>'+reasons(r)+outcome+
- '<p class="sub">Your history with the artist and related artists carries most of the model’s accuracy. Sound helps a little. Within one artist, popularity is the most reliable guide.</p>'+(dview==='discover'?'<a class="solid wide" style="display:flex" href="'+esc(r.link)+'" target="_blank" rel="noopener noreferrer">'+ic('external-link')+'Open on Deezer</a>':'')+(dview==='discover'?btn('dhide:'+R.rows.indexOf(r),ic('eye-off')+(dshow==='hidden'?'Show '+esc(r.artist)+' again':'Hide '+esc(r.artist)),'plain wide'):''))
+ '<p class="sub">Your history with the artist and related artists carries most of the model’s accuracy. Sound helps a little. Within one artist, popularity is the most reliable guide.</p>'+(dview==='discover'&&r.importable&&!r.in_library?btn('dimport:'+r.dz,ic('plus')+'Add to your library and rate','solid wide'):'')+(dview==='discover'?'<a class="'+(r.importable&&!r.in_library?'plain':'solid')+' wide" style="display:flex" href="'+esc(r.link)+'" target="_blank" rel="noopener noreferrer">'+ic('external-link')+'Open on Deezer</a>':'')+(dview==='discover'?btn('dhide:'+R.rows.indexOf(r),ic('eye-off')+(dshow==='hidden'?'Show '+esc(r.artist)+' again':'Hide '+esc(r.artist)),'plain wide'):''))
 }
 function dplay(r){
  const key='d:'+(dview==='discover'?r.dz:r.id)
  if(playing===key){if(player.paused)player.play().catch(()=>{});else player.pause();return}
  stop();playing=key;clipStart=0;clipEnd=1e9;player.src=r.play
  player.play().catch(e=>{if(e.name!=='AbortError')say('Preview unavailable')})
+}
+function exportDialog(){
+ popup('Export playlist','<p>Save the top songs of this list, in its current order. To make a Spotify, Apple Music or YouTube Music playlist, upload the CSV to a playlist transfer service such as TuneMyMusic or Soundiiz and choose where it goes. ISRC codes, where known, give exact matches.</p><div class="tools"><label class="sub" for="dexpn">Songs</label><select id="dexpn">'+[25,50,100,250,500,1000].map(n=>'<option '+(n===50?'selected':'')+'>'+n+'</option>').join('')+'</select></div>'+btn('dexport:csv',ic('file-spreadsheet')+'CSV for playlist services','solid wide')+btn('dexport:txt',ic('file-text')+'Text list (Artist – Title)','plain wide'))
+}
+async function exportPlaylist(fmt,n){
+ const x=await request('rankings?'+new URLSearchParams({view:dview,q:dq,show:dshow,source:dsrc,sort:dsort,page:0,per:n}))
+ const name='MeetCue '+({discover:'discoveries',history:'history',library:'library'}[dview])+' '+new Date().toISOString().slice(0,10),q=v=>'"'+String(v??'').replaceAll('"','""')+'"'
+ const text=fmt==='csv'?'Title,Artist,Album,ISRC,Deezer\n'+x.rows.map(r=>[r.title,r.artist,r.album,r.isrc,r.dz?'https://www.deezer.com/track/'+r.dz:''].map(q).join(',')).join('\n')+'\n':x.rows.map(r=>r.artist+' - '+r.title).join('\n')+'\n'
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:fmt==='csv'?'text/csv':'text/plain'}));a.download=name+'.'+fmt;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+ modal.close();say('Exported '+x.rows.length+' songs')
 }
 function popup(title,content){
  modal.innerHTML='<div class="between"><h2>'+title+'</h2>'+btn('close',ic('x'),'close','aria-label="Close"')+'</div>'+content
@@ -272,6 +282,9 @@ function action(a){
  case 'dview':dview=v;dpage=0;dshow='all';dsrc='';dsort='mixed';stop();draw();break
  case 'dhide':{const r=R.rows[+v],on=dshow!=='hidden';request('discover/hide',{artist:r.artist,hidden:on}).then(()=>{modal.close();say(on?'Hid '+r.artist:'Showing '+r.artist+' again');loadRankings()}).catch(e=>say(e.message));break}
  case 'dplay':dplay(R.rows[+v]);break
+ case 'dimport':{if(busy)break;busy=true;stop();say('Adding to your library…',true);addSuggestion('dz'+v).then(m=>{update(m);modal.close();busy=false;showTracks(['dz'+v]);say('Added to your library')}).catch(e=>{busy=false;say(e.message)});break}
+ case 'dexp':exportDialog();break
+ case 'dexport':exportPlaylist(v,+$('dexpn').value).catch(e=>say(e.message));break
  case 'dinfo':dinfo(R.rows[+v]);break
  case 'dprev':case 'dnext':dpage+=op==='dprev'?-1:1;stop();loadRankings();window.scrollTo(0,0);break
  case 'export':{

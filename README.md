@@ -11,11 +11,13 @@ A personal music taste tool for GitHub Pages. Open the [live app](https://distil
 ## Discover tab
 
 Discover shows songs ranked by the taste model from MeetCue on your PC:
-- **New music:** songs you haven't played from catalogs combed on the PC, with previews for the best 200.
+- **New music:** songs you haven't played from catalogs combed on the PC. The best 300, spread across artists, have previews and a plus button that adds them to your library for rating.
 - **Your history:** what the model would have forecast before you first played each song.
 - **Library:** your library tracks, ranked.
 
-The rankings, history and clips travel inside your private .meetcue file and are never added to this repository. Catalog scans and model training run only on the PC. After a new scan, export a fresh library and open it here; votes for the same tracks carry over. Hidden artists are saved in this browser.
+The rankings, history and clips travel inside your private .meetcue file and are never added to this repository. Catalog scans and model training run only on the PC. After a new scan, export a fresh library and open it here; votes for the same tracks carry over. Hidden artists and added suggestions are saved in this browser.
+
+**Export playlist** saves the top songs of any Discover list as a CSV (title, artist, album, ISRC, Deezer link) or a text list. Upload the CSV to a playlist transfer service such as TuneMyMusic or Soundiiz to make a Spotify, Apple Music or YouTube Music playlist.
 
 To run locally, serve this directory with a static HTTP server on localhost. Do not commit your personal library or exports.
 
