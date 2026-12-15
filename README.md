@@ -9,3 +9,9 @@ A personal music taste tool for GitHub Pages. Open the [live app](https://distil
 - The static version does not run a Python server, fetch charts or synchronize across devices. Browser storage limits apply.
 
 To run locally, serve this directory with a static HTTP server on localhost. Do not commit your personal library or exports.
+
+## Blind listening
+
+[Discover](https://distilledoreo.github.io/MeetCue/discover.html) works without importing a library. Each round offers six Apple music previews. Clip identities are hidden until a response. Choose Know it for familiar songs or Skip when unsure. Only Like and Pass inform the model. The pre-vote score is a rank in the available catalog, not a probability. The discovery export includes that rank.
+
+Discovery audio streams from Apple when you tap Play. Preview availability varies by region and time. The public catalog contains preview links and sound descriptors, no recordings or personal votes. Opening a .meetcue library in the same browser incorporates discovery ratings. Ordinary device files use different descriptors and remain separate.

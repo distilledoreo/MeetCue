@@ -48,7 +48,20 @@ function setup(rows){
   return Float64Array.from([...traits[i].map((v,k)=>.32*Math.min(3,Math.max(-3,(v-mean[k])/sd[k]))),...a.map(v=>1.6*v),...b.map(v=>.8*v),1])
  })
 }
+let discoveryVotes=[]
 function retrain(events,revision){
+ if(!discoveryVotes.length)return trainCore(events,revision)
+ const count=base.tracks.length
+ const r=trainCore([...events,...discoveryVotes],revision)
+ r.events=events
+ r.discovery=discoveryVotes
+ r.tracks=r.tracks.slice(0,count-discoveryVotes.length)
+ const valid=new Set(r.tracks.map(t=>t.id))
+ for(const c of r.clusters){c.examples=c.examples.filter(i=>valid.has(i));c.matches=c.matches.filter(i=>valid.has(i))}
+ r.clusters=r.clusters.filter(c=>c.examples.length)
+ return r
+}
+function trainCore(events,revision){
  const tracks=base.tracks,idx=new Map(tracks.map((t,i)=>[t.id,i])),singles=new Map(),duels=new Map(),skips=new Set()
  for(const e of [...base.priorVotes,...events]){
   if(!idx.has(e.a)||e.b&&!idx.has(e.b))continue
@@ -169,6 +182,12 @@ async function openLocal(){
   base={tracks:originalFiles,events:[],priorVotes:[],names:['Zero crossings','Brightness','Bass energy','Dynamic range','Late lift','Volume changes','Average level','Peak level']}
   for(let t of originalFiles)audioURLs.set(t.id,URL.createObjectURL(t.file))
   libraryKey='votes-files'
+ }
+ if(personal){
+  const revealed=(await readDB('blind-v1'))?.events||[]
+  const known=new Map(discoveryTracks.map(t=>[t.id,t]))
+  discoveryVotes=revealed.filter(e=>['like','pass'].includes(e.out)&&known.has(e.a))
+  base.tracks.push(...discoveryVotes.map(e=>known.get(e.a)))
  }
  const saved=await readDB(libraryKey)
  XY=setup(base.tracks)
