@@ -1,6 +1,7 @@
 // Browser-local library. Only static assets are requested from GitHub.
 const audioURLs=new Map(), artURLs=new Map(),dbName='MeetCue-v1'
 let db,model,base,personal,XY,libraryKey,originalFiles=[]
+const dclipURLs=new Map()
 function runDB(mode,fn){
  return new Promise((resolve,reject)=>{
  const tx=db.transaction('library',mode),req=fn(tx.objectStore('library'))
@@ -117,12 +118,63 @@ function trainCore(events,revision){
   let evidence=Array(10).fill(0)
   w.forEach((v,k)=>{if(k<w.length-1)evidence[k<8?k:k<mid?8:9]+=v*XY[i][k]})
   const rank=Math.round(100*scores.reduce((n,s)=>n+(s<scores[i]?1:s===scores[i]?.5:0),0)/scores.length)
-  return {...t,label:singles.get(t.id),skip:skips.has(t.id),rank,evidence}
+  return {...t,label:singles.get(t.id),skip:skips.has(t.id),rank:t.forecast?Math.round(t.forecast.pct):rank,vote_rank:rank,evidence}
  })
  return {tracks:view,events,revision,clusters,duels:[...duels.values()],weights:Array.from(w.slice(0,8)),names:[...base.names,'Overall sound','Sound variation']}
 }
+// Taste-model rankings exported by MeetCue on your PC. They describe your listening, so they only ever come from your private .meetcue file.
+function validForecast(f){
+ const opt=x=>x===null||x===undefined,num=x=>opt(x)||Number.isFinite(x),str=x=>opt(x)||typeof x==='string',strs=x=>opt(x)||Array.isArray(x)&&x.every(y=>typeof y==='string')
+ const row=r=>r&&typeof r==='object'&&Number.isFinite(r.p)&&Number.isFinite(r.pct)&&['title','artist','album','first','outcome','found'].every(k=>str(r[k]))&&['artist_days','related_played','sound_pct','top_pos','rank','d365','days','plays'].every(k=>num(r[k]))
+ try{
+  if(!f||typeof f.made!=='string'||!Array.isArray(f.history)||!Array.isArray(f.discover)||!Array.isArray(f.runs))return null
+  if(!f.runs.every(r=>typeof r.label==='string'&&Number.isSafeInteger(r.candidates)))return null
+  if(!f.history.every(r=>row(r)&&/^[0-9a-z]+$/.test(r.id)))return null
+  if(!f.discover.every(r=>row(r)&&/^[0-9]+$/.test(r.dz)&&strs(r.runs)&&strs(r.like)&&strs(r.via)&&(opt(r.offset)||Array.isArray(r.offset)&&r.offset.length===2&&r.offset.every(Number.isSafeInteger))&&(opt(r.found_via)||typeof r.found_via.top_of==='string'&&strs(r.found_via.related_to))))return null
+  if(f.stats&&!['auc','auc_2023_25','top10_keeper_rate','base_rate','evaluated'].every(k=>Number.isFinite(f.stats[k])))f.stats=null
+  return f
+ }catch{return null}
+}
+function hiddenArtists(){try{return new Set(JSON.parse(localStorage.getItem('mc.hidden')||'[]'))}catch{return new Set()}}
+function mixRanked(rows){
+ // best first, but each further song by the same artist counts for less (x0.6 per song)
+ const seen=new Map()
+ return rows.slice().sort((x,y)=>y.p-x.p).map((r,i)=>{const a=(r.artist||'').toLowerCase(),j=seen.get(a)||0;seen.set(a,j+1);return [-r.p*.6**j,i,r]}).sort((x,y)=>x[0]-y[0]||x[1]-y[1]).map(x=>x[2])
+}
+function localRankings(a){
+ const F=personal&&base.forecast,view=a.get('view'),q=(a.get('q')||'').trim().toLowerCase(),show=a.get('show')||'all',source=a.get('source')||'',sort=a.get('sort')||'mixed',page=Math.max(0,+a.get('page')||0),per=50,job={running:false}
+ if(!F)return {view,total:0,page,per,rows:[],stats:null,job}
+ const match=r=>!q||((r.title||'')+' '+(r.artist||'')+' '+(r.album||'')).toLowerCase().includes(q)
+ let rows,stats=null
+ if(view==='history'){rows=F.history.filter(r=>match(r)&&(show==='all'||show==='library'&&T[r.id]||r.outcome===show));stats=F.stats}
+ else if(view==='library')rows=S.tracks.filter(t=>t.forecast).map(t=>({...t.forecast,id:t.id,title:t.title,artist:t.artist,album:t.album})).filter(match)
+ else{
+  const H=hiddenArtists()
+  rows=F.discover.filter(r=>match(r)&&(!source||(r.runs||[]).includes(source))&&H.has((r.artist||'').toLowerCase())===(show==='hidden')&&(show==='all'||show==='hidden'||show==='new_artists'&&!r.artist_days||show==='known_artists'&&r.artist_days||show==='analyzed'&&r.analyzed))
+  stats={total:F.discover.length,runs:F.runs.slice().reverse()}
+ }
+ if(sort==='mixed')rows=mixRanked(rows)
+ else if(sort==='newest')rows=rows.slice().sort((x,y)=>(y.found||y.first||'').localeCompare(x.found||x.first||''))
+ else{const key={best:r=>-r.p,worst:r=>r.p,popular:r=>-(r.rank||0)}[sort]||(r=>-r.p);rows=rows.slice().sort((x,y)=>key(x)-key(y))}
+ const out=rows.slice(page*per,(page+1)*per).map((r,k)=>{
+  const x={...r,n:page*per+k+1};delete x.offset;delete x.runs
+  if(view==='discover'){x.mcid='dz'+r.dz;x.in_library=!!T[x.mcid];x.play=dclipURLs.get(r.dz)||null;x.link='https://www.deezer.com/track/'+r.dz}
+  else if(view==='history'){x.in_library=!!T[r.id];x.play=T[r.id]?audioURLs.get(r.id):null}
+  else{x.in_library=true;x.play=audioURLs.get(r.id)}
+  return x
+ })
+ return {view,total:rows.length,page,per,rows:out,stats,job}
+}
 async function browserRequest(path,d){
  if(path==='state')return model
+ if(path.startsWith('rankings?'))return localRankings(new URLSearchParams(path.slice(9)))
+ if(path==='discover/status')return {running:false}
+ if(path==='discover/hide'){
+  const h=hiddenArtists(),a=String(d.artist||'').trim().toLowerCase()
+  if(d.hidden)h.add(a);else h.delete(a)
+  localStorage.setItem('mc.hidden',JSON.stringify([...h]));return {ok:true}
+ }
+ if(path.startsWith('discover/'))throw Error('Catalog scans run in MeetCue on your PC.')
  const events=model.events.slice()
  if(d.undo)events.pop()
  else events.push({...d,time:Math.floor(Date.now()/1000)})
@@ -177,6 +229,9 @@ async function openLocal(){
   }
   base.names=['Tempo','Brightness','Bass share','Dynamic range','Late lift','Texture changes','Opening reprise','Minor mode']
   libraryKey='votes-pack-'+base.tracks.map(t=>t.id).join('-')
+  for(const t of base.tracks)if(t.forecast&&!(Number.isFinite(t.forecast.p)&&Number.isFinite(t.forecast.pct)&&['first','outcome'].every(k=>t.forecast[k]==null||typeof t.forecast[k]==='string')))t.forecast=null
+  base.forecast=validForecast(base.forecast)
+  if(base.forecast)for(const r of base.forecast.discover)if(r.offset){const [pos,n]=r.offset;if(pos>=0&&n>0&&pos+n<=file.size)dclipURLs.set(r.dz,URL.createObjectURL(file.slice(pos,pos+n,'audio/mpeg')))}
  }else{
   originalFiles=await readDB('songs')
   base={tracks:originalFiles,events:[],priorVotes:[],names:['Zero crossings','Brightness','Bass energy','Dynamic range','Late lift','Volume changes','Average level','Peak level']}

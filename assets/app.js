@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id), main=$('main'),player=$('player'),modal=$('modal')
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
 const ic=name=>'<i data-lucide="'+name+'"></i>', icons=()=>lucide.createIcons(),time=x=>Math.floor(x/60)+':'+String(Math.floor(x%60)).padStart(2,'0')
-const tabs={rate:['headphones','Rate'],duels:['swords','Duels'],library:['library','Library'],profile:['chart-no-axes-column','Taste profile']}
+const tabs={rate:['headphones','Rate'],duels:['swords','Duels'],discover:['compass','Discover'],library:['library','Library'],profile:['chart-no-axes-column','Taste profile']}
 let S,T,tab,queue=[],focusID,duel=[],busy=false,playing=null,full=false,query='',sort='rank',filter='all',page=0,alertTimer,history=[],clipStart=0,clipEnd=0
 function say(m,stay=false){clearTimeout(alertTimer);$('toast').textContent=m;if(!stay)alertTimer=setTimeout(()=>$('toast').textContent='',3500)}
 const request=browserRequest
@@ -51,7 +51,7 @@ function duels(){if(S.tracks.length<2){main.innerHTML=heading('Duels','Add anoth
  (duel.length?'<div class="duo">'+duel.map((i,j)=>panel(T[i],j?'B':'A')).join('')+'</div><div class="actions">'+btn('duel:tie','Equal')+btn('duel:neither','Neither')+btn('duel:skip','Skip pair')+btn('swap','New pool')+btn('traits',ic('sliders-horizontal')+'Compare traits')+'</div><p class="sub center">1 / 2 to listen · A / B to pick · '+(full?'Full recordings':'30-second previews')+'</p>':'<div class="card empty"><h2>All pairs complete</h2><p>Choose another six songs to compare.</p>'+btn('swap','New pool','solid')+'</div>')
 }
 function library(){
- main.innerHTML=heading('Music library','Match is a percentile among your local tracks. Higher means a better predicted fit.',btn('upload',ic('folder-open')+'My music'))+
+ main.innerHTML=heading('Music library',S.tracks.some(t=>t.forecast)?'Match is your taste model’s percentile against songs you discovered in 2023–25. Higher means more likely to become a keeper.':'Match is a percentile among your local tracks. Higher means a better predicted fit.',btn('upload',ic('folder-open')+'My music'))+
  '<div class="tools"><input class="search" id="search" placeholder="Search songs, artists or albums" aria-label="Search library" value="'+esc(query)+'"><select id="filter" aria-label="Filter recordings">'+Object.entries({all:'All tracks',new:'Unrated',like:'Liked',pass:'Passed'}).map(([k,v])=>'<option value="'+k+'" '+(filter===k?'selected':'')+'>'+v+'</option>').join('')+'</select><select id="sort" aria-label="Sort">'+Object.entries({rank:'Best match',low:'Lowest match',title:'Song title',plays:'Most played'}).map(([k,v])=>'<option value="'+k+'" '+(sort===k?'selected':'')+'>'+v+'</option>').join('')+'</select></div><div id="rows"></div>'
  renderRows()
 }
@@ -66,20 +66,113 @@ function bars(values){
 }
 function profile(){
  main.innerHTML=heading('Taste profile','Your feedback is saved in this browser.',btn('export',ic('download')+'Export data'))+
- '<div class="card pad between"><div><h2>Blind listening</h2><small>'+(personal?(S.discovery||[]).length+' additional first-impression ratings in this model.':'Device files and discovery have separate models.')+'</small></div><a class="plain" href="./discover.html">Discover</a></div><div class="grid">'+summary()+'<div class="card pad"><h2>On-device learning</h2><p>A regularized logistic model combines individual ratings with pairwise choices. A skip gives no signal. Scores are ranks within this library, not probabilities.</p></div></div>'+
+ '<div class="card pad between"><div><h2>Blind listening</h2><small>'+(personal?(S.discovery||[]).length+' additional first-impression ratings in this model.':'Device files and discovery have separate models.')+'</small></div><a class="plain" href="./discover.html">Start a round</a></div><div class="grid">'+summary()+'<div class="card pad"><h2>On-device learning</h2><p>A regularized logistic model combines individual ratings with pairwise choices. A skip gives no signal. Its scores are ranks within this library, not probabilities.'+(personal&&base.forecast?' Library match and Discover use the taste model from your PC, trained on your Last.fm history.':'')+'</p></div></div>'+
  '<div class="grid"><div class="card pad"><h2>Sound preferences</h2><p class="sub">Orange raises the score. Blue lowers it. These associations can change as you vote.</p>'+bars(S.weights)+'</div><div class="card pad"><h2>About this library</h2><p>'+(personal?'This library uses precomputed Discogs-EffNet features from the desktop app. The audio player uses portable clips.':'Audio files are analyzed in your browser using energy, dynamics, frequency and temporal measurements.')+'</p><p>Groups summarize similar sounds. The browser model can rank differently from the desktop model.</p></div></div>'+
  '<h2>Sound groups</h2><p class="sub">Groups form after three likes or three passes. They describe similar recordings, with unrated neighbors shown below.</p><div class="grid">'+(S.clusters.map(c=>'<div class="card pad"><h3>'+(c.kind==='like'?'Liked':'Passed')+' · '+c.examples.length+' tracks</h3><p class="sub">'+c.traits.map(([a,b])=>a==='Minor mode'?(b>0?'More minor keys':'More major keys'):(b>0?'Higher ':'Lower ')+a.toLowerCase()).join(' · ')+'</p><p class="sub">Includes '+c.examples.slice(0,3).map(i=>esc(T[i].title)).join(', ')+'</p><hr class="rule"><small>Similar sound</small>'+c.matches.map(i=>track(T[i],'info:'+i,'<span class="rank">'+T[i].rank+'</span>')).join('')+'</div>').join('')||'<div class="card pad"><h3>Rate a few more songs</h3><p>Start with three songs you like to see your first group.</p><br><a href="#rate">Return to rating →</a></div>')+'</div><p class="sub">Discogs-EffNet by MTG, Universitat Pompeu Fabra · Personal, noncommercial use</p>'
+}
+// ---------- Discover: taste-model rankings over catalogs and your history ----------
+let combRun=null,R=null,dview='discover',dq='',dshow='all',dsrc='',dsort='mixed',dpage=0,dsource='neighbourhood',dpoll=null,dqTimer=null,dlastRows=0
+const SRC={neighbourhood:['Artists related to your favourites',''],artist:['An artist’s full discography','Artist name'],search:['Deezer search','Song, artist or genre words'],playlist:['A Deezer playlist','Playlist link or id'],album:['A Deezer album','Album link or id'],chart:['Deezer chart','']}
+const pctf=x=>Math.round(x*100)+'%'
+function comb(){
+ const F=base.forecast,n=F.discover.filter(r=>r.offset).length;combRun=false
+ return '<div class="card pad" style="margin-bottom:18px"><p><strong>From MeetCue on your PC, exported '+esc(F.made)+'.</strong> '+(F.runs.map(r=>esc(r.label)+' ('+r.candidates.toLocaleString()+' songs)').join(' · ')||'No catalog scans yet')+'. Previews are included for the best '+n+'. To comb more catalogs, run a scan in the desktop app, then export a new .meetcue library and open it here.</p></div>'
+}
+function jobLine(){
+ const j=R&&R.job;if(!j||!j.phase)return ''
+ const c=j.counts||{};let frac=null
+ if(j.phase==='collecting'&&c.artists_total)frac=(c.artists_done||0)/c.artists_total*.3
+ else if(j.phase==='context'&&c.context_total)frac=.3+.2*(c.context_artists||0)/c.context_total
+ else if(j.phase==='analyzing'&&c.to_analyze)frac=.5+.5*(c.analyzed||0)/c.to_analyze
+ else if(j.phase==='done')frac=1
+ const extra=c.candidates&&j.phase!=='done'?' · '+c.candidates+' new songs'+(c.skipped_heard?' · '+c.skipped_heard+' already played':'')+(c.skipped_versions?' · '+c.skipped_versions+' other versions':'')+(c.skipped_variants?' · '+c.skipped_variants+' live or remix':'')+(c.skipped_known?' · '+c.skipped_known+' by artists you play':''):c.candidates?' ·'+(c.skipped_heard?' '+c.skipped_heard+' already played':'')+(c.skipped_known?' · '+c.skipped_known+' by artists you play':''):''
+ return (j.running&&frac!==null?'<div class="jobbar"><b style="width:'+Math.round(frac*100)+'%"></b></div>':'')+'<p class="jobline">'+(j.running?'● ':'')+esc(j.message||j.phase)+esc(extra)+(j.phase==='error'?' · Check data/discover/job.log':'')+'</p>'
+}
+function discover(){
+ if(!(personal&&base.forecast)){main.innerHTML=heading('Discover','Songs ranked by the taste model from MeetCue on your PC.')+'<div class="card empty"><h2>Open a library with forecasts</h2><p>Discover needs a .meetcue library exported from MeetCue on your PC. Device files have no listening history to forecast from.</p>'+btn('pack',ic('folder-open')+'Open .meetcue library','solid')+'</div>';return}
+ main.innerHTML=heading('Discover',dview==='discover'?'Songs you haven’t played from catalogs combed on your PC, ranked by your taste model.':dview==='history'?'What the model would have predicted the day before you first played each song, next to what happened.':'Your MeetCue library ranked by the taste model.','<div class="views">'+[['discover','New music'],['history','Your history'],['library','Library']].map(([k,v])=>btn('dview:'+k,v,dview===k?'on':'')).join('')+'</div>')+
+ (dview==='discover'?'<div id="dcomb">'+comb()+'</div>':'')+'<div id="dstats"></div>'+
+ '<div class="tools"><input class="search" id="dsearch" placeholder="Search songs, artists or albums" aria-label="Search rankings" value="'+esc(dq)+'"><select id="dshow" aria-label="Show">'+Object.entries(dview==='history'?{all:'All songs',keeper:'Kept (4+ days in year one)',oneoff:'One-offs',mid:'2–3 days',recent:'Too recent to judge',early:'First played before Sept 2018',library:'In your library'}:dview==='discover'?{all:'All songs',new_artists:'New artists',known_artists:'Artists you play',analyzed:'Sound analysed',hidden:'Hidden artists'}:{all:'All tracks'}).map(([k,v])=>'<option value="'+k+'" '+(dshow===k?'selected':'')+'>'+v+'</option>').join('')+'</select>'+
+ (dview==='discover'?'<select id="dsrc" aria-label="Catalog scan"><option value="">All scans</option></select>':'')+'<select id="dsort" aria-label="Sort">'+Object.entries({mixed:'Best, spread across artists',best:'Best forecast',worst:'Lowest forecast',newest:dview==='history'?'Most recent':'Newest found',popular:'Most popular on Deezer'}).map(([k,v])=>'<option value="'+k+'" '+(dsort===k?'selected':'')+'>'+v+'</option>').join('')+'</select></div><div id="drows"><p class="sub">Loading…</p></div>'
+ loadRankings()
+}
+async function loadRankings(){
+ const p=new URLSearchParams({view:dview,q:dq,show:dshow,source:dsrc,sort:dsort,page:dpage})
+ try{R=await request('rankings?'+p)}catch(e){$('drows').innerHTML='<p class="sub">'+esc(e.message)+'</p>';return}
+ if(tab!=='discover')return
+ renderD();if(R.job&&R.job.running)pollJob()
+}
+function chipsFor(r){
+ let c=[]
+ if(dview==='history'){
+  c.push({keeper:'<span class="chip hot">Kept · '+r.d365+' days in year one</span>',oneoff:'<span class="chip cool">One-off</span>',mid:'<span class="chip">'+r.d365+' days in year one</span>',recent:'<span class="chip">Too recent · '+r.d365+' days so far</span>',early:'<span class="chip">Before Sept 2018</span>'}[r.outcome])
+  c.push('<span class="chip">First played '+esc(r.first)+'</span>')
+ }
+ c.push(r.artist_days?'<span class="chip">You’ve played them on '+r.artist_days.toLocaleString()+' days</span>':'<span class="chip hot">New artist</span>')
+ if(!r.artist_days&&r.like&&r.like.length)c.push('<span class="chip">Like '+esc(r.like.slice(0,2).join(', '))+'</span>')
+ else if(!r.artist_days&&r.via&&r.via.length)c.push('<span class="chip">Linked from '+esc(r.via.slice(0,2).join(', '))+'</span>')
+ else if(!r.artist_days&&r.found_via)c.push('<span class="chip">'+(r.found_via.top_of!==r.artist?'On '+esc(r.found_via.top_of)+'’s top tracks':'Related to '+esc(r.found_via.related_to.slice(0,2).join(', ')))+'</span>')
+ if(r.top_pos!==null&&r.top_pos!==undefined)c.push('<span class="chip">#'+(r.top_pos+1)+' on artist’s top 50</span>')
+ if(r.analyzed===false)c.push('<span class="chip">Sound not analysed</span>')
+ if(r.in_library&&dview!=='library')c.push('<span class="chip">In library</span>')
+ return c.join('')
+}
+function renderD(){
+ if(!R||!$('drows'))return
+ if($('dcomb')){if(!!(R.job&&R.job.running)!==combRun)$('dcomb').innerHTML=comb();else if($('djob'))$('djob').innerHTML=jobLine()}
+ const s=R.stats
+ if(dview==='history'&&s)$('dstats').innerHTML='<div class="card pad" style="margin-bottom:18px"><p><strong>Check against your own history.</strong> For '+s.evaluated.toLocaleString()+' songs with a full first year, the model ranked a keeper above a one-off '+Math.round(s.auc*100)+'% of the time ('+Math.round(s.auc_2023_25*100)+'% for 2023–25). Its top 10% were '+Math.round(s.top10_keeper_rate*100)+'% keepers, against '+Math.round(s.base_rate*100)+'% overall. Each forecast uses your listening up to the day before the first play and comes from models that never saw that artist. Those models did learn from other artists’ later songs, so this is a little kinder than a true look-ahead test (71.5% for 2023–25).</p></div>'
+ if(dview==='discover'&&$('dsrc')&&s){const runs=[...new Set((s.runs||[]).map(x=>x.label))];$('dsrc').innerHTML='<option value="">All scans ('+s.total.toLocaleString()+' songs)</option>'+runs.map(l=>'<option value="'+esc(l)+'" '+(dsrc===l?'selected':'')+'>'+esc(l)+'</option>').join('')}
+ const rows=R.rows
+ $('drows').innerHTML='<div class="between" style="margin:0 10px 10px"><small>'+R.total.toLocaleString()+' songs</small><small>Chance you’d keep it</small></div><div class="card list">'+(rows.map((r,k)=>{
+  const key=dview==='discover'?r.dz:r.id
+  return '<div class="drow"><span class="num">'+r.n+'</span>'+btn('dplay:'+k,ic('play'),'playsm','aria-label="Play preview" data-play="d:'+esc(key)+'" '+(r.play?'':'disabled'))+btn('dinfo:'+k,'<strong>'+esc(r.title)+'</strong><small>'+esc(r.artist)+(r.album?' · '+esc(r.album):'')+'</small><span class="chips">'+chipsFor(r)+'</span>','dtxt')+
+  '<span class="keep"><b>'+pctf(r.p)+'</b><small>'+Math.round(r.pct)+'th pctl</small></span><span class="dact">'+(dview==='discover'?(r.in_library?btn('open:'+r.mcid,ic('headphones'),'plain','aria-label="Rate in MeetCue"'):'')+btn('dhide:'+k,ic(dshow==='hidden'?'eye':'eye-off'),'plain','aria-label="'+(dshow==='hidden'?'Show this artist again':'Hide this artist')+'"')+'<a class="plain" href="'+esc(r.link)+'" target="_blank" rel="noopener noreferrer" aria-label="Open on Deezer">'+ic('external-link')+'</a>':dview==='library'?btn('open:'+r.id,ic('headphones'),'plain','aria-label="Listen and rate"'):'')+'</span></div>'}).join('')||'<p class="empty">'+(dview==='discover'?'No songs yet. Run a catalog scan in MeetCue on your PC, then export a new library.':'No matching songs')+'</p>')+'</div><div class="between">'+btn('dprev','Previous','plain',!dpage?'disabled':'')+'<small>Page '+(dpage+1)+' of '+Math.max(1,Math.ceil(R.total/R.per))+'</small>'+btn('dnext','Next','plain',(dpage+1)*R.per>=R.total?'disabled':'')+'</div>'
+ icons();sync()
+}
+function pollJob(){
+ if(dpoll)return
+ dpoll=setInterval(async()=>{
+  if(tab!=='discover'){clearInterval(dpoll);dpoll=null;return}
+  let j;try{j=await request('discover/status')}catch(e){return}
+  const was=R.job&&R.job.running;R.job=j
+  if($('djob'))$('djob').innerHTML=jobLine()
+  const n=(j.counts||{}).analyzed||0
+  if(!j.running||n-dlastRows>=25){dlastRows=n;if(dview==='discover'&&!playing)loadRankings()}
+  if(!j.running){clearInterval(dpoll);dpoll=null;if($('dcomb'))$('dcomb').innerHTML=comb();icons();if(was&&j.phase==='done')say(j.message)}
+ },1500)
+}
+function reasons(r){
+ const before=r.first&&r.outcome
+ const rows=[[r.artist_days?'Your history with the artist':'Artist',r.artist_days?r.artist_days+' listening days'+(before?' before':''):'New to you'],
+  ['Related artists you play',(r.related_played===null||r.related_played===undefined?'—':Math.round(r.related_played*100)+'% of its 20 closest')+(r.like&&r.like.length?' · '+esc(r.like.join(', ')):'')],
+  ...(r.via&&r.via.length?[['Listed as related by your artists',esc(r.via.join(', '))]]:[]),
+  ...(r.found_via?[['Found through',esc((r.found_via.top_of!==r.artist?r.found_via.top_of+'’s top tracks, ':'')+'related to '+r.found_via.related_to.join(', '))]]:[]),
+  ['Sound',r.analyzed===false?'Not analysed yet':Math.round(r.sound_pct)+'th percentile of your songs'],
+  ['Popularity within the artist',r.top_pos===null||r.top_pos===undefined?'Outside the top 50':'#'+(r.top_pos+1)+' of the top 50']]
+ return '<div class="reasons">'+rows.map(([a,b])=>'<div><span>'+a+'</span><strong>'+b+'</strong></div>').join('')+'</div>'
+}
+function dinfo(r){
+ const outcome=dview==='history'?'<p class="sub">First played '+esc(r.first)+' · '+r.days+' listening days in total · '+r.plays+' plays. Forecast from what was known the day before.</p>':''
+ popup('Forecast','<div class="txt" style="margin-top:14px"><h3>'+esc(r.title)+'</h3><small>'+esc(r.artist)+(r.album?' · '+esc(r.album):'')+'</small></div><h1 style="margin-top:14px">'+pctf(r.p)+'</h1><p class="sub">Chance you’d play it on 4 or more days in its first year. '+Math.round(r.pct)+'th percentile against songs you discovered in 2023–25.</p>'+reasons(r)+outcome+
+ '<p class="sub">Your history with the artist and related artists carries most of the model’s accuracy. Sound helps a little. Within one artist, popularity is the most reliable guide.</p>'+(dview==='discover'?'<a class="solid wide" style="display:flex" href="'+esc(r.link)+'" target="_blank" rel="noopener noreferrer">'+ic('external-link')+'Open on Deezer</a>':'')+(dview==='discover'?btn('dhide:'+R.rows.indexOf(r),ic('eye-off')+(dshow==='hidden'?'Show '+esc(r.artist)+' again':'Hide '+esc(r.artist)),'plain wide'):''))
+}
+function dplay(r){
+ const key='d:'+(dview==='discover'?r.dz:r.id)
+ if(playing===key){if(player.paused)player.play().catch(()=>{});else player.pause();return}
+ stop();playing=key;clipStart=0;clipEnd=1e9;player.src=r.play
+ player.play().catch(e=>{if(e.name!=='AbortError')say('Preview unavailable')})
 }
 function popup(title,content){
  modal.innerHTML='<div class="between"><h2>'+title+'</h2>'+btn('close',ic('x'),'close','aria-label="Close"')+'</div>'+content
  if(!modal.open)modal.showModal();icons()
 }
 function info(t){
- popup('Recording details','<div class="inline" style="margin-top:16px">'+cover(t)+'<div class="txt"><h3>'+esc(t.title)+'</h3><small>'+esc(t.artist)+' · '+esc(t.album)+'</small></div></div><p>'+(t.key?t.traits[0]+' BPM':'Device file')+' · '+esc(t.key||'Local')+' · '+time(t.seconds)+(t.clip?' · Library clip':'')+'</p>'+btn('open:'+t.id,ic('headphones')+'Listen and rate','solid wide')+'<hr class="rule"><h3>Match percentile · '+t.rank+'</h3><p class="sub">Estimated fit against your library. Your own votes can influence this track. The strongest contributions to its raw model score appear below.</p>'+bars(t.evidence)+'<hr class="rule"><small>Brightness '+(t.key?Math.round(t.traits[1])+' Hz':t.traits[1].toFixed(3))+' · Bass share '+Math.round(t.traits[2]*100)+'% · Dynamic range '+t.traits[3].toFixed(1)+' dB</small>')
+ popup('Recording details','<div class="inline" style="margin-top:16px">'+cover(t)+'<div class="txt"><h3>'+esc(t.title)+'</h3><small>'+esc(t.artist)+' · '+esc(t.album)+'</small></div></div><p>'+(t.key?t.traits[0]+' BPM':'Device file')+' · '+esc(t.key||'Local')+' · '+time(t.seconds)+(t.clip?' · Library clip':'')+'</p>'+btn('open:'+t.id,ic('headphones')+'Listen and rate','solid wide')+(t.forecast?'<hr class="rule"><h3>Taste model · '+pctf(t.forecast.p)+' chance you’d keep it · '+t.rank+'th percentile</h3>'+(t.forecast.first?'<p class="sub">Forecast from what was known the day before you first played it ('+esc(t.forecast.first)+'). '+({keeper:'You kept it: '+t.forecast.d365+' days in its first year.',oneoff:'It was a one-off.',mid:t.forecast.d365+' days in its first year.',recent:'Too recent to judge.',early:'First played before Sept 2018.'}[t.forecast.outcome]||'')+'</p>':'<p class="sub">Forecast from your listening history up to the end of your Last.fm export.</p>')+reasons(t.forecast)+'<hr class="rule"><h3>Your votes model · '+t.vote_rank+'</h3><p class="sub">Learned only from your likes, passes and duels. The strongest contributions to its score appear below.</p>':'<hr class="rule"><h3>Match percentile · '+t.rank+'</h3><p class="sub">Estimated fit against your library. Your own votes can influence this track. The strongest contributions to its raw model score appear below.</p>')+bars(t.evidence)+'<hr class="rule"><small>Brightness '+(t.key?Math.round(t.traits[1])+' Hz':t.traits[1].toFixed(3))+' · Bass share '+Math.round(t.traits[2]*100)+'% · Dynamic range '+t.traits[3].toFixed(1)+' dB</small>')
 }
 function draw(){
  $('nav').innerHTML=Object.entries(tabs).map(([k,[i,n]])=>'<a href="#'+k+'" class="'+(k===tab?'active':'')+'">'+ic(i)+n+'</a>').join('')
- ;({rate,duels,library,profile})[tab]();icons()
+ ;({rate,duels,discover,library,profile})[tab]();icons()
  if(tab==='rate'&&focusID)loadSong(focusID)
  if(tab==='duels')for(let i of duel)meter(i,start(T[i]))
 }
@@ -176,6 +269,11 @@ function action(a){
   popup('Compare traits','<p>A · '+esc(a.title)+'<br>B · '+esc(b.title)+'</p><table><thead><tr><th>Estimate</th><th>A</th><th>B</th></tr></thead><tbody>'+['Key','Tempo','Brightness','Bass share','Dynamic range','Late lift','Texture changes','Opening reprise'].map((x,j)=>'<tr><td>'+x+'</td><td>'+A[j]+'</td><td>'+B[j]+'</td></tr>').join('')+'</tbody></table><p class="sub">Late lift compares loudness early and late in the recording. Texture changes measure differences between successive sound samples. Opening reprise measures how similar the end sounds to the start.</p>')
   break}
  case 'upload':picker();break
+ case 'dview':dview=v;dpage=0;dshow='all';dsrc='';dsort='mixed';stop();draw();break
+ case 'dhide':{const r=R.rows[+v],on=dshow!=='hidden';request('discover/hide',{artist:r.artist,hidden:on}).then(()=>{modal.close();say(on?'Hid '+r.artist:'Showing '+r.artist+' again');loadRankings()}).catch(e=>say(e.message));break}
+ case 'dplay':dplay(R.rows[+v]);break
+ case 'dinfo':dinfo(R.rows[+v]);break
+ case 'dprev':case 'dnext':dpage+=op==='dprev'?-1:1;stop();loadRankings();window.scrollTo(0,0);break
  case 'export':{
  const link=document.createElement('a')
  link.href=URL.createObjectURL(new Blob([JSON.stringify({...S,tracks:S.tracks.map(({wave,file,features,signature,offset,...rest})=>rest)},null,2)],{type:'application/json'}))
@@ -219,9 +317,11 @@ document.oninput=e=>{
  if(t.dataset.seek){let pos=+t.value;loadSong(t.dataset.seek);player.currentTime=pos;meter(playing,pos)}
  if(t.id==='vol'){player.volume=+t.value;if(player.muted)action('mute')}
  if(t.id==='search'){query=t.value;page=0;renderRows()}
+ if(t.id==='dsearch'){clearTimeout(dqTimer);dqTimer=setTimeout(()=>{dq=t.value;dpage=0;loadRankings()},250)}
 }
 document.onchange=e=>{
  let t=e.target;if(t.id==='sort'||t.id==='filter'){if(t.id==='sort')sort=t.value;else filter=t.value;page=0;renderRows()}
+ if(['dshow','dsort','dsrc'].includes(t.id)){if(t.id==='dshow')dshow=t.value;else if(t.id==='dsort')dsort=t.value;else dsrc=t.value;dpage=0;loadRankings()}
 }
 document.onkeydown=e=>{
  if(!S||busy||e.repeat||modal.open||e.ctrlKey||e.altKey||e.metaKey||['INPUT','SELECT'].includes(e.target.tagName))return
